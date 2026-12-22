@@ -2,46 +2,32 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: echo-pong
-  labels:
-    app.kubernetes.io/name: echo-pong
 spec:
   replicas: 2
   selector:
     matchLabels:
       app.kubernetes.io/name: echo-pong
-  strategy:
-    rollingUpdate:
-      maxUnavailable: 0 # never remove an old pod before a new one is Ready
-      maxSurge: 1
   template:
     metadata:
       labels:
         app.kubernetes.io/name: echo-pong
     spec:
       automountServiceAccountToken: false
-      terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true
-        runAsUser: 65532
-        runAsGroup: 65532
-        fsGroup: 65532 # lets the non-root user read the secret file
-        seccompProfile:
-          type: RuntimeDefault
+        seccompProfile: { type: RuntimeDefault }
       affinity:
-        nodeAffinity:
-          # Preferred, not required: the image also runs on x86 nodes.
+        nodeAffinity: # prefer ARM64, but still run on x86
           preferredDuringSchedulingIgnoredDuringExecution:
             - weight: 100
               preference:
                 matchExpressions:
-                  - key: kubernetes.io/arch
-                    operator: In
-                    values: [arm64]
-      topologySpreadConstraints:
+                  - { key: kubernetes.io/arch, operator: In, values: [arm64] }
+      topologySpreadConstraints: # one replica per node, also after upgrades
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
           whenUnsatisfiable: ScheduleAnyway
-          matchLabelKeys: [pod-template-hash] # ignore old pods, so upgrades stay spread
+          matchLabelKeys: [pod-template-hash]
           labelSelector:
             matchLabels:
               app.kubernetes.io/name: echo-pong
@@ -49,45 +35,26 @@ spec:
         - name: echo-pong
           image: ghcr.io/yaliyano/echo-pong
           ports:
-            - name: http
-              containerPort: 8080
+            - { name: http, containerPort: 8080 }
           env:
-            - name: PORT
-              value: "8080"
-            - name: SECRET_FILE_PATH
-              value: /etc/echo-pong/token
-          # The app sleeps 10s before opening its port. Liveness and readiness
-          # only start once this succeeds (up to 30s).
-          startupProbe:
-            httpGet: { path: /health, port: http }
-            periodSeconds: 1
-            failureThreshold: 30
+            - { name: SECRET_FILE_PATH, value: /etc/echo-pong/token }
           readinessProbe:
             httpGet: { path: /health, port: http }
-            periodSeconds: 5
           livenessProbe:
             httpGet: { path: /health, port: http }
-            periodSeconds: 10
+            initialDelaySeconds: 15 # the app sleeps 10s before it starts
           lifecycle:
-            # The app exits immediately on SIGTERM. Keep serving while the
-            # ingress stops routing here. Native sleep: the image has no shell.
-            preStop:
-              sleep:
-                seconds: 10
+            preStop: # keep serving while the ingress stops sending traffic
+              sleep: { seconds: 10 }
           resources:
             requests: { cpu: 10m, memory: 16Mi }
             limits: { memory: 64Mi }
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
-            capabilities:
-              drop: [ALL]
+            capabilities: { drop: [ALL] }
           volumeMounts:
-            - name: token
-              mountPath: /etc/echo-pong
-              readOnly: true
+            - { name: token, mountPath: /etc/echo-pong }
       volumes:
         - name: token
-          secret:
-            secretName: echo-pong-token # created in the cluster, never in Git
-            defaultMode: 0440
+          secret: { secretName: echo-pong-token }

@@ -7,8 +7,8 @@ How to run the app in every supported way, how to check that each one works, and
 - **Understand:** [how the app shaped the design](#how-the-app-shaped-the-design), [decisions](#decisions), [what was tested](#what-was-tested), [known limits](#known-limits), [in a real cloud](#in-a-real-cloud), [AI usage](#ai-usage)
 
 ```
-PR / push to main -> CI: lint, build amd64 + arm64, scan, smoke test (publishes nothing)
-tag vX.Y.Z        -> Release: same checks, build, scan, push image + GitHub Release
+PR / push to main -> CI: secret scan, build amd64 + arm64, scan, smoke test (publishes nothing)
+tag vX.Y.Z        -> Release: same checks, then push image + GitHub Release
 manual            -> set the tag in k8s/kustomization.yaml, kubectl apply -k k8s
 ```
 
@@ -309,10 +309,9 @@ The app reads its token only at startup, so after changing the Secret, run `kube
 
 | App behaviour | What we do |
 |---|---|
-| Sleeps 10s before opening its port | A startup probe holds off the liveness probe, so slow starts aren't killed |
+| Sleeps 10s before opening its port | The liveness probe waits 15s, so slow starts aren't killed, and the readiness probe holds back traffic until the app answers |
 | Exits immediately on SIGTERM | A 10s `preStop` sleep keeps the pod serving while the ingress stops routing to it. It is Kubernetes' built-in sleep, because the image has no shell |
 | Returns 200 for any unknown path | Probes and tests use `/health` and `/ping`, never an arbitrary path |
-| `go vet` flags a harmless extra newline | CI turns off that one vet check instead of editing the app |
 
 ## Decisions
 
@@ -320,9 +319,13 @@ The app reads its token only at startup, so after changing the Secret, run `kube
 
 **Distroless image.** It has no shell or package manager and runs as a non-root user. The build cross-compiles, so emulation is only used to smoke test arm64 in CI.
 
-**Scan before publishing.** The release builds and scans the images and binaries first, and pushes only if there are no high or critical findings. The push reuses the build cache, so it ships the layers that were scanned.
+**Scan before publishing.** A release runs all CI checks first and publishes only if there are no high or critical findings. It then rebuilds from the same commit, Go version and pinned base images that CI scanned. The binaries come from the same Dockerfile as the image.
 
-**Pinned tools.** Actions are pinned to commit SHAs, and images to digests. A moved tag can't change what runs in a pipeline that has publishing rights.
+**Pinned inputs.** Actions are pinned to commit SHAs and base images to digests, so a moved tag can't change what we build or what runs with publishing rights. The two scanners are pinned by version only.
+
+**Release only from `main`.** The release stops if the tagged commit isn't on `main`, so unfinished work can't be published by mistake.
+
+**Small on purpose.** `go vet`, `govulncheck` and manifest schema checks were tried and removed. Trivy already covers the Go standard library, and the app has no other dependencies.
 
 **Zero downtime.** Two replicas spread across nodes (upgrades too, because the spread rule ignores old pods), no old pod removed until a new one is ready, and a disruption budget for node drains.
 
@@ -340,7 +343,7 @@ On a two-node local cluster, with the image loaded by hand before the first rele
 
 | Test | Result |
 |---|---|
-| Constant requests through the ingress during an upgrade, a failed release and the recovery | 863 of 863 returned 200 |
+| Constant requests through the ingress during an upgrade, a failed release and the recovery | 753 of 753 returned 200 |
 | Deploy a version that doesn't exist | The rollout stalls and both old pods keep serving |
 | Call the app from another namespace | Blocked |
 | Reach the internet from a pod with the app's labels | Blocked, while a pod in another namespace could |
@@ -349,7 +352,9 @@ On a two-node local cluster, with the image loaded by hand before the first rele
 ## Known limits
 
 - A request that takes longer than the 10s drain would be cut off. The app answers instantly, so this doesn't matter today; the proper fix is graceful shutdown in the app.
-- CI validates the manifests but doesn't deploy them. Rollouts are tested only on the local cluster.
+- CI only checks that the manifests render; it doesn't deploy them. Rollouts are tested only on the local cluster.
+- The secret scan covers the current files, not the Git history.
+- The published files are rebuilt after the scan, not scanned again themselves.
 - Local traffic is plain HTTP.
 - New vulnerabilities can appear after a release. There is no scheduled rescan of published images.
 
