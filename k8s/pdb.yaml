@@ -1,0 +1,9 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: echo-pong
+spec:
+  minAvailable: 1 # a node drain can't take both replicas at once
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: echo-pong

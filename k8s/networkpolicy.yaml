@@ -1,0 +1,17 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: echo-pong
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: echo-pong
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: traefik
+      ports:
+        - port: http
+  # No egress rules: the app makes no outbound calls, so all egress is denied.

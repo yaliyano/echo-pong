@@ -1,0 +1,44 @@
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: checks # nothing is published unless the scans pass
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the GitHub Release
+      packages: write # push to GHCR
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # needed for the check below
+      - name: Only release from main
+        run: git merge-base --is-ancestor HEAD origin/main
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - run: echo "VERSION=${GITHUB_REF_NAME#v}" >>"$GITHUB_ENV"
+      - name: Build binaries
+        run: |
+          docker buildx build --target binary --output bin \
+            --platform linux/amd64,linux/arm64,darwin/amd64,darwin/arm64 .
+          for dir in bin/*; do
+            tar -czf "ping-pong-app_${VERSION}_$(basename "$dir").tar.gz" -C "$dir" ping-pong-app
+          done
+          sha256sum ping-pong-app_*.tar.gz >checksums.txt
+      - name: Push image
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx build --platform linux/amd64,linux/arm64 --push -t "$IMAGE:$VERSION" .
+      - name: Create release
+        run: gh release create "$GITHUB_REF_NAME" ping-pong-app_*.tar.gz checksums.txt --generate-notes

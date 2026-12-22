@@ -1,0 +1,60 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: echo-pong
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: echo-pong
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: echo-pong
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      affinity:
+        nodeAffinity: # prefer ARM64, but still run on x86
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - { key: kubernetes.io/arch, operator: In, values: [arm64] }
+      topologySpreadConstraints: # one replica per node, also after upgrades
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          matchLabelKeys: [pod-template-hash]
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: echo-pong
+      containers:
+        - name: echo-pong
+          image: ghcr.io/yaliyano/echo-pong
+          ports:
+            - { name: http, containerPort: 8080 }
+          env:
+            - { name: SECRET_FILE_PATH, value: /etc/echo-pong/token }
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            initialDelaySeconds: 15 # the app sleeps 10s before it starts
+          lifecycle:
+            preStop: # keep serving while the ingress stops sending traffic
+              sleep: { seconds: 10 }
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: token, mountPath: /etc/echo-pong }
+      volumes:
+        - name: token
+          secret: { secretName: echo-pong-token }
