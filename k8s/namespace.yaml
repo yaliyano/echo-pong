@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: echo-pong
+  labels:
+    # The API server rejects any pod here that isn't locked down.
+    pod-security.kubernetes.io/enforce: restricted
