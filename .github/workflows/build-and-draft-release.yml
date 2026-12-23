@@ -24,7 +24,7 @@ jobs:
         run: |
           for arch in amd64 arm64; do
             docker buildx build --platform "linux/$arch" --load -t "app:$arch" .
-            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/aquasecurity/trivy:0.77.0 \
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
               image --platform "linux/$arch" --severity HIGH,CRITICAL --exit-code 1 "app:$arch"
           done
       - name: Push image # reuses the build that was just scanned
