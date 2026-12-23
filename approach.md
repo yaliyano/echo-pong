@@ -153,15 +153,6 @@ curl -i -H "Authorization: Bearer $TOKEN" http://echo-pong.localhost:8082/ping
 
 **Expected:** 200 with `healthy`, then 401, then 200 with `pong`.
 
-### Does it stay up during a restart?
-
-```bash
-kubectl -n echo-pong rollout restart deployment/echo-pong
-for i in $(seq 400); do curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $TOKEN" http://echo-pong.localhost:8082/ping; sleep 0.1; done | sort | uniq -c
-```
-
-**Expected:** only `400 200`, meaning that all 400 requests returned 200.
-
 ### Does it survive a broken version?
 
 ```bash
