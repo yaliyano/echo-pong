@@ -1,10 +1,8 @@
-name: CI
+name: Pull request checks
 
 on:
-  pull_request:
-  push:
+  pull_request: # dev -> main
     branches: [main]
-  workflow_call: # release.yml runs these checks first
 
 permissions:
   contents: read

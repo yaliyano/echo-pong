@@ -1,0 +1,54 @@
+name: Build and draft release
+
+on:
+  push:
+    branches: [main] # after a pull request is merged
+
+permissions:
+  contents: write # create the draft release
+  packages: write # push to GHCR
+
+concurrency: build # one at a time
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  IMAGE: ghcr.io/${{ github.repository }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build and scan
+        run: |
+          for arch in amd64 arm64; do
+            docker buildx build --platform "linux/$arch" --load -t "app:$arch" .
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/aquasecurity/trivy:0.77.0 \
+              image --platform "linux/$arch" --severity HIGH,CRITICAL --exit-code 1 "app:$arch"
+          done
+      - name: Push image # reuses the build that was just scanned
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx build --platform linux/amd64,linux/arm64 --push -t "$IMAGE:sha-$GITHUB_SHA" .
+      - name: Read version
+        id: version
+        run: |
+          version=$(sed -n 's/.*newTag: *\([^ ]*\).*/\1/p' k8s/kustomization.yaml)
+          echo "$version" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$'
+          released=$(git ls-remote origin "refs/tags/v$version")
+          [ -n "$released" ] || echo "new=$version" >>"$GITHUB_OUTPUT"
+      - name: Draft release with binaries
+        if: steps.version.outputs.new != '' # skip if already released
+        env:
+          VERSION: ${{ steps.version.outputs.new }}
+        run: |
+          docker buildx build --target binary --output bin \
+            --platform linux/amd64,linux/arm64,darwin/amd64,darwin/arm64 .
+          for dir in bin/*; do
+            tar -czf "ping-pong-app_${VERSION}_$(basename "$dir").tar.gz" -C "$dir" ping-pong-app
+          done
+          sha256sum ping-pong-app_*.tar.gz >checksums.txt
+          gh release delete "v$VERSION" --yes || true # replace an older draft
+          gh release create "v$VERSION" ping-pong-app_*.tar.gz checksums.txt \
+            --draft --target "$GITHUB_SHA" --generate-notes
