@@ -1,10 +1,8 @@
-name: CI
+name: Pull request checks
 
 on:
-  pull_request:
-  push:
+  pull_request: # dev -> main
     branches: [main]
-  workflow_call: # release.yml runs these checks first
 
 permissions:
   contents: read
@@ -15,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: No secrets in the codebase
-        run: docker run --rm -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.30.1 dir /repo --redact
+        run: docker run --rm -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f dir /repo --redact
       - name: Manifests render
         run: kubectl kustomize k8s
 
@@ -33,7 +31,7 @@ jobs:
         run: docker build --platform "$PLATFORM" -t app .
       - name: Scan
         run: |
-          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/aquasecurity/trivy:0.77.0 \
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
             image --platform "$PLATFORM" --severity HIGH,CRITICAL --exit-code 1 app
       - name: Smoke test
         run: |

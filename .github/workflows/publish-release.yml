@@ -1,0 +1,21 @@
+name: Publish release
+
+on:
+  release:
+    types: [published] # when you publish the draft on GitHub
+
+permissions:
+  packages: write # tag the image in GHCR
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  IMAGE: ghcr.io/${{ github.repository }}
+
+jobs:
+  tag-image:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Add the version tag to the image that was already built and scanned
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools create -t "$IMAGE:${GITHUB_REF_NAME#v}" "$IMAGE:sha-$GITHUB_SHA"

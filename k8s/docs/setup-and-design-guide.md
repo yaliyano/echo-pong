@@ -1,15 +1,16 @@
-# Ping-pong app: setup and approach
+# Ping-pong app: setup and design guide
 
 How to run the app in every supported way, how to check that each one works, and why the deployment is built this way. The application code is unchanged.
 
 - **Set up and check:** [before you start](#before-you-start), then the part you need from the table below
 - **Operate:** [release, upgrade, roll back](#release-upgrade-roll-back)
-- **Understand:** [how the app shaped the design](#how-the-app-shaped-the-design), [decisions](#decisions), [what was tested](#what-was-tested), [known limits](#known-limits), [in a real cloud](#in-a-real-cloud), [AI usage](#ai-usage)
+- **Understand:** [how the app shaped the design](#how-the-app-shaped-the-design), [decisions](#decisions), [beyond the requirements](#beyond-the-requirements), [what we left out](#what-we-left-out-and-why), [what was tested](#what-was-tested), [known limits](#known-limits), [in a real cloud](#in-a-real-cloud), [AI usage](#ai-usage)
 
 ```
-PR / push to main -> CI: secret scan, build amd64 + arm64, scan, smoke test (publishes nothing)
-tag vX.Y.Z        -> Release: same checks, then push image + GitHub Release
-manual            -> set the tag in k8s/kustomization.yaml, kubectl apply -k k8s
+pull request to main -> pull-request-checks.yml:     secret scan, build, vulnerability scan, smoke test
+merge to main        -> build-and-draft-release.yml: build once, scan, push image, draft release
+you publish the draft -> publish-release.yml:        add the version tag to that same image
+you, locally         -> kubectl apply -k k8s
 ```
 
 Run all commands from the root of the repository.
@@ -290,18 +291,20 @@ Delete the `dist/` folder when you're done, because Git doesn't ignore it.
 
 ## Release, upgrade, roll back
 
-```bash
-git tag v0.1.1 && git push origin v0.1.1       # release, from a commit on main
-```
-
-Once the release finishes, set `newTag: 0.1.1` in `k8s/kustomization.yaml`, commit, and apply:
+1. On `dev`, set the new version as `newTag` in `k8s/kustomization.yaml`, for example `0.1.1`.
+2. Open a pull request to `main`, and merge it when the checks are green.
+3. **Build and draft release** starts by itself. It builds and scans the image, pushes it as `sha-<commit>`, and prepares a draft release with the binaries.
+4. On GitHub, open **Releases**, edit the draft and click **Publish release**. This creates the Git tag, and **Publish release** gives the image its version tag.
+5. When that pipeline is green, update your local `main` and deploy:
 
 ```bash
 kubectl --context echo-pong apply -k k8s
 kubectl --context echo-pong -n echo-pong rollout status deployment/echo-pong
 ```
 
-To roll back, `git revert` that commit and apply again. In an emergency, `kubectl rollout undo` is faster, but Git then no longer matches the cluster until you revert there too.
+If the version in `newTag` is already published, the image is still built and scanned, but no new draft is created.
+
+To roll back, set `newTag` back to the previous version, for example with `git revert` on the commit that changed it, and run the same two commands. Then merge that change to `main` through a pull request. In an emergency, `kubectl rollout undo` is faster, but Git doesn't match the cluster until `newTag` is changed back too.
 
 The app reads its token only at startup, so after changing the Secret, run `kubectl rollout restart`.
 
@@ -317,15 +320,15 @@ The app reads its token only at startup, so after changing the Secret, run `kube
 
 **Compile with Go 1.27, not 1.24.** Go 1.24 no longer gets security fixes. The same app built with it fails our scan with 27 high or critical findings; built with 1.27.5 it has none. The `go 1.24` line in `go.mod` is a minimum version, so it didn't need to change.
 
-**Distroless image.** It has no shell or package manager and runs as a non-root user. The build cross-compiles, so emulation is only used to smoke test arm64 in CI.
+**Distroless image.** It has no shell or package manager and runs as a non-root user. The build cross-compiles, so emulation is only used to smoke test arm64 on pull requests.
 
-**Scan before publishing.** A release runs all CI checks first and publishes only if there are no high or critical findings. It then rebuilds from the same commit, Go version and pinned base images that CI scanned. The binaries come from the same Dockerfile as the image.
+**Checks before the merge.** Problems show up on the pull request, before the code reaches `main`. `main` is protected, so nothing gets in without a pull request and green checks.
 
-**Pinned inputs.** Actions are pinned to commit SHAs and base images to digests, so a moved tag can't change what we build or what runs with publishing rights. The two scanners are pinned by version only.
+**Build once, then retag.** After the merge, the image is built once, scanned, and pushed under its commit ID. Publishing the release only adds the version tag to that same image, so what we scanned is what we ship, and every version can be traced to a commit. Nothing is pushed if the scan finds a high or critical vulnerability.
 
-**Release only from `main`.** The release stops if the tagged commit isn't on `main`, so unfinished work can't be published by mistake.
+**Pinned inputs.** Actions are pinned to commit SHAs, and the base images and scanners to digests. A moved or tampered tag can't change what we build or what runs with publishing rights.
 
-**Small on purpose.** `go vet`, `govulncheck` and manifest schema checks were tried and removed. Trivy already covers the Go standard library, and the app has no other dependencies.
+**A person publishes the release.** The pipeline stops at a draft with everything attached. Only images built on `main` have a commit tag, so a release from any other commit fails.
 
 **Zero downtime.** Two replicas spread across nodes (upgrades too, because the spread rule ignores old pods), no old pod removed until a new one is ready, and a disruption budget for node drains.
 
@@ -336,6 +339,31 @@ The app reads its token only at startup, so after changing the Secret, run `kube
 **Plain Kustomize, no overlays.** There is one environment. With staging and production, this folder would become `base/`, with an overlay for each.
 
 **Manual deploy.** GitHub's hosted runners can't reach a cluster on a laptop, and the pipeline holds no cluster credentials.
+
+## Beyond the requirements
+
+The assignment didn't ask for these, but they make the result safer or easier to trust:
+
+- **A supported Go version.** The assignment lists Go 1.24, which no longer gets security fixes. The same app built with it fails the scan with 27 high or critical findings, so we build with 1.27.
+- **A failed release doesn't take the app down.** We deployed a version that doesn't exist, and the old pods kept serving every request.
+- **Network isolation is tested, not just configured.** We tried to reach the app from another namespace, and the internet from a pod with the app's labels. Both were blocked.
+- **Only code from `main` can be released.** Publishing a release from any other commit fails, because only `main` has a built and scanned image.
+- **Honest limits.** We list what this setup [doesn't do](#known-limits) and what would change [in a real cloud](#in-a-real-cloud).
+
+## What we left out, and why
+
+The assignment asks for quality of reasoning over volume, so every line should earn its place. Security and best-practice scanners also suggested the following. We looked at each one and left it out:
+
+| Suggestion | Why we left it out |
+|---|---|
+| `HEALTHCHECK` in the Dockerfile | Kubernetes ignores it and uses its own probes. The image also has no shell or `curl` to run one |
+| CPU limit | It can slow the app down even when the node has spare CPU. The memory limit stays, because it protects the node |
+| User ID in the Deployment | The image already sets it, and the namespace rejects pods that run as root |
+| Always pull the image | A published version never changes, so pulling it again gains nothing |
+| Remove Git credentials after checkout | The risk is leaking them in uploaded build files, and the pipelines upload none |
+| `go vet` and `govulncheck` | The build catches compile errors, and Trivy already checks the Go standard library. The app has no other dependencies |
+| Schema checks on the manifests | A mistake shows up on the first deploy, and a bad rollout leaves the old pods serving |
+| Repeat all checks after the merge | `main` accepts only pull requests with green checks. Only the vulnerability scan runs again, because it covers the image we ship |
 
 ## What was tested
 
@@ -352,10 +380,11 @@ On a two-node local cluster, with the image loaded by hand before the first rele
 ## Known limits
 
 - A request that takes longer than the 10s drain would be cut off. The app answers instantly, so this doesn't matter today; the proper fix is graceful shutdown in the app.
-- CI only checks that the manifests render; it doesn't deploy them. Rollouts are tested only on the local cluster.
+- The pipelines only check that the manifests render; they don't deploy them. Rollouts are tested only on the local cluster.
 - The secret scan covers the current files, not the Git history.
-- The published files are rebuilt after the scan, not scanned again themselves.
+- The downloadable binaries aren't scanned separately. They are compiled from the same code and with the same Go version as the scanned image.
 - Local traffic is plain HTTP.
+- The version tag appears on the image a few seconds after the release is published, not at the same moment.
 - New vulnerabilities can appear after a release. There is no scheduled rescan of published images.
 
 ## In a real cloud

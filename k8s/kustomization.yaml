@@ -10,4 +10,4 @@ resources:
   - pdb.yaml
 images:
   - name: ghcr.io/yaliyano/echo-pong
-    newTag: 0.1.0 # the one line a deploy changes
+    newTag: 0.1.0 # the version to release and deploy
