@@ -88,7 +88,7 @@ I deploy locally      -> kubectl apply -k k8s
 
 **The trade-off:** a temporary cluster would catch a broken manifest before the release, and my pipeline doesn't. I accepted that to keep the pipeline short and effective.
 
-With a manual deploy, the pipeline also holds no cluster credentials. An upgrade changes one number, `newTag` in `k8s/kustomization.yaml`, and a rollback sets it back, so Git always shows which version should be running.
+With a manual deploy, the pipeline also holds no cluster credentials. To release a new version, I change one number, `newTag` in `k8s/kustomization.yaml`, and merge it to `main`. The pipeline drafts a release with that version, I publish it, and then deploy with `kubectl apply -k k8s`. A rollback sets the number back, so Git always shows which version should be running.
 
 ## Walls I hit
 
